@@ -1,4 +1,4 @@
-import { issueQuery, searchQueries } from './related.js';
+import { collectCandidates, issueQuery, searchQueries } from './related.js';
 
 export { issueQuery, searchTerms } from './related.js';
 
@@ -92,9 +92,7 @@ export async function loadIssue(context, { signal, token, fetchImpl = fetch, lab
       return optional(name + '检索结果', '/search/issues?' + params);
     })),
   ]);
-  const repoUrl = (API + base).toLowerCase();
-  const candidates = searches.flatMap(result => result?.items ?? [])
-    .filter(candidate => candidate.repository_url?.toLowerCase() === repoUrl);
+  const candidates = collectCandidates(searches, queries, API + base);
   let searchState = 'ok';
   if (!queries.length) searchState = 'no-keywords';
   else if (searches.every(result => !result)) searchState = 'failed';

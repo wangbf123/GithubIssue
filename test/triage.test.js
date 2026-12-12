@@ -26,14 +26,15 @@ test('候选排除当前 Issue、PR、重复结果与弱匹配', () => {
   assert.match(replyDraft('duplicate', { duplicate: buildTriage(data).related[0] }), /#37/);
 });
 
-test('共同错误码优先于标题重合，返回可复核的匹配依据', () => {
+test('共同错误码保留可复核依据，证据更充分的候选排在前面', () => {
   const { data } = demoIssue('duplicate');
   data.candidates = [data.candidates[1], { number: 64, title: '后台服务退出', body: '返回 SYNC_LOCKED。', state: 'closed' }, data.candidates[0]];
   const { related } = buildTriage(data);
-  assert.deepEqual(related.map(item => item.number), [37, 64, 19]);
-  assert.deepEqual(related[1].sharedCodes, ['SYNC_LOCKED']);
-  assert.deepEqual(related[1].matched, []);
-  assert.deepEqual(related[2].sharedCodes, []);
+  assert.deepEqual(related.map(item => item.number), [37, 19, 64]);
+  assert.deepEqual(related[2].sharedCodes, ['SYNC_LOCKED']);
+  assert.deepEqual(related[2].matched, []);
+  assert.equal(related[2].strong, false);
+  assert.deepEqual(related[1].sharedCodes, []);
 });
 
 test('空模板、HTML 注释与伪造的代码块标题不会当作有效报告字段', () => {
@@ -191,7 +192,65 @@ test('用错误码补搜标题不同的候选，单路失败时保留另一条�
   assert.ok(queries.includes('repo:demo-labs/syncdesk is:issue in:title,body "SYNC_LOCKED"'));
   assert.equal(result.searchState, 'incomplete');
   assert.equal(buildTriage(result).related[0].number, 81);
-  assert.equal(buildTriage(result).action.key, 'compare');
+  assert.equal(buildTriage(result).action.key, 'more-info');
+});
+
+test('同码但标题明示不同操作时保留候选和差异，继续提示缺项', () => {
+  const { data } = demoIssue('missing');
+  const issue = { ...data.issue, title: 'CSV export crash', body: 'ERR_FILE_OPEN on export' };
+  const candidates = [{ number: 2, title: 'Importing CSV fails', body: 'ERR_FILE_OPEN on import' }];
+  const result = buildTriage({ ...data, issue, candidates });
+  assert.deepEqual(result.related[0].sharedCodes, ['ERR_FILE_OPEN']);
+  assert.equal(result.related[0].comparisonNote, '标题操作不同 · 当前为导出，候选为导入');
+  assert.equal(result.related[0].strong, false);
+  assert.equal(result.action.key, 'more-info');
+});
+
+test('从合并结果段和非模板报错提取实际结果，并展示来源', () => {
+  const { data } = demoIssue('missing');
+  const build = body => buildTriage({ ...data, issue: { ...data.issue, body } });
+  const combined = build('## Expected vs Actual\nThe export should complete. The app closes instead.');
+  assert.deepEqual(combined.gaps.map(field => field.id), ['steps', 'environment']);
+  assert.equal(combined.summary.excerpt, 'The app closes instead.');
+  assert.equal(combined.summary.inferred, true);
+  const log = build('Summary:\n\n' + '~~~\nUnable to connect.\nError: connect ENOENT /run/user/vscode-ipc.sock\n~~~');
+  assert.equal(log.summary.excerpt, 'Error: connect ENOENT /run/user/vscode-ipc.sock');
+  const example = build('## Workaround example\n~~~\nError: connect ENOENT /run/user/vscode-ipc.sock\n~~~');
+  assert.ok(example.gaps.some(field => field.id === 'actual'));
+});
+
+test('正文线索只发送同时出现在标题和正文的词，并在候选中校验摘录', async () => {
+  const issue = { number: 42, state: 'open', comments: 0, title: 'Transitive dependencies ignore the index',
+    body: 'The index is ignored on transitive dependencies. A local detail exists only here.' };
+  const requests = [];
+  const fetchImpl = async url => {
+    if (url.endsWith('/42')) return Response.json(issue);
+    if (url.includes('/labels?')) return Response.json([]);
+    const query = new URL(url).searchParams.get('q');
+    requests.push(query);
+    return Response.json({ items: [{
+      number: 9, title: 'Explicit URL configuration',
+      body: 'The transitive dependency uses the public server.',
+      repository_url: 'https://api.github.com/repos/demo-labs/syncdesk',
+    }] });
+  };
+  const result = buildTriage(await loadIssue(context, { fetchImpl }));
+  assert.ok(requests.includes('repo:demo-labs/syncdesk is:issue in:title,body dependency transitive'));
+  assert.ok(requests.every(query => !query.includes('local detail')));
+  assert.deepEqual(result.related[0].contextTerms, ['dependency', 'transitive']);
+  assert.match(result.related[0].excerpts[1], /transitive dependency/);
+  assert.equal(result.related[0].strong, false);
+});
+
+test('维护者确认已有信息后从追问和缺项标签建议中排除字段', () => {
+  const { data } = demoIssue('missing');
+  const initial = buildTriage(data);
+  const confirmed = new Set(initial.gaps.map(field => field.id));
+  const result = buildTriage(data, { confirmed });
+  assert.equal(result.checks.filter(field => field.confirmed).length, 3);
+  assert.deepEqual(result.gaps, []);
+  assert.deepEqual(result.suggestions, ['bug']);
+  assert.equal(result.action.key, 'review');
 });
 
 test('同一侧栏复用最近报告和仓库标签，刷新绕过缓存，失败结果可重试', async () => {

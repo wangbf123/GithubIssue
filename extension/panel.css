@@ -164,6 +164,10 @@ code { font: 600 12px/1.5 Consolas, monospace; color: var(--accent); border-radi
 .quotes p { display: grid; grid-template-columns: 39px minmax(0, 1fr); gap: 8px; }
 .quotes p + p { margin-top: 6px; }
 .quotes b { color: var(--muted); }
+.comparison-note { color: var(--muted); margin-top: 6px; }
+.report-summary { margin: 9px 0 0; color: var(--muted); font-size: 12px; }
+.report-summary strong { color: var(--ink); margin-right: 6px; }
+.report-summary .source { margin-left: 5px; }
 .use { margin-top: 6px; padding-left: 0; }
 .report .hint { margin-bottom: 5px; }
 .field { display: grid; grid-template-columns: 97px 1fr; align-items: start; gap: 8px; padding: 9px 0; }
@@ -174,6 +178,8 @@ code { font: 600 12px/1.5 Consolas, monospace; color: var(--accent); border-radi
 .source { background: var(--wash); color: var(--accent); border-radius: 4px; margin-right: 5px; padding-inline: 4px; }
 .missing { color: var(--alert); }
 .field:has(:checked) .missing { color: var(--accent); }
+.field:has(.confirm-field) { grid-template-columns: 97px minmax(0, 1fr) auto; align-items: center; }
+.confirm-field { white-space: nowrap; padding-block: 2px; }
 .suggestions { padding-top: 10px; gap: 5px; }
 .suggestions .pill { background: var(--wash); color: var(--accent); border-color: var(--outline); }
 .reply .heading select { padding-block: 4px; }

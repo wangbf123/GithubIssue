@@ -31,6 +31,17 @@ const samples = {
       { id: 305, user: { login: 'elliot' }, body: '**Environment:** SyncDesk 2.4.1 on Windows 11' },
     ],
   },
+  different: {
+    issue: {
+      number: 73, title: '导出 CSV 时应用崩溃', state: 'open', comments: 0,
+      body: '## 预期与实际\n应用应该生成 CSV。执行导出后却崩溃，返回 ERR_FILE_OPEN。',
+      labels: [],
+    },
+    candidates: [{
+      number: 71, title: '导入 CSV 时应用崩溃', body: '导入时崩溃并返回 ERR_FILE_OPEN。', state: 'closed',
+    }],
+    comments: [],
+  },
 };
 
 export function demoIssue(mode) {

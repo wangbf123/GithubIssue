@@ -31,7 +31,7 @@ const FIELDS = {
       question: '从什么状态开始，做哪些操作可以触发问题？', en: 'What steps reproduce the problem, starting from a clean state?' },
     { id: 'expected', label: '预期结果', match: /\bexpect(?:ed|ation)?\b|预期|期望/i,
       question: '你预期看到什么结果？', en: 'What did you expect to happen?' },
-    { id: 'actual', label: '实际结果', match: /actual|observed|current behavio[u]?r|what happened|^behavio[u]?r|实际|现象/i,
+    { id: 'actual', label: '实际结果', match: /\b(?:actual|observed)\b|current behavio[u]?r|what happened|^behavio[u]?r|实际|现象/i,
       question: '实际发生了什么？如有报错，请贴出相关原文。', en: 'What happened instead? Please include the exact error message, if any.' },
     { id: 'environment', label: '版本与环境', match: /environment|\bversions?\b|operating system|^os$|platform|版本|系统|环境/i,
       question: '你使用的项目版本和运行环境是什么？', en: 'Which project version and operating environment are you using?' },
@@ -47,6 +47,11 @@ const FIELDS = {
 const INFO_LABEL = /^(?:(?:status|s)[\s:/_-]+)?(?:needs[\s_-]*(?:more[\s_-]*)?info|info[\s_-]*required|more[\s_-]*info[\s_-]*needed|waiting[\s_-]*for[\s_-]*feedback|待补充|待反馈)$/i;
 const REPRO_LABEL = /^(?:status[\s:/_-]+)?needs[\s_-]*repro$/i;
 const PLACEHOLDER = /^(?:no response|n\/?a|none|null|unknown|todo|tbd|[-–—]+|未提供|待补充|无|未知|不适用|请填写(?:此处)?)[.!。]?$/i;
+const COMBINED_RESULTS = /expected.+(?:actual|observed)|(?:actual|observed).+expected|预期.+实际|实际.+预期/i;
+const EXPECTED_PROSE = /\b(?:should|was supposed to)\b|应当|应该|本应/i;
+const OBSERVED_PROSE = /\binstead\b|\b(?:i|we) (?:get|see|got|saw) (?:this|the|an?) (?:error|crash)\b|^实际(?:上|是|发生)|却(?:崩溃|报错|退出|卡住|闪退)/i;
+const LOG_ERROR = /^(?:Error(?:\s+in\s+request)?|[A-Za-z.]+(?:Error|Exception)):\s+\S/i;
+const EXAMPLE_HEADING = /\b(?:sample|example|workaround|proposed|expected)\b|示例|预期|绕过/i;
 
 function classify(issue, labels) {
   const nativeType = issue.type?.name ?? issue.type;
@@ -75,8 +80,12 @@ function fieldId(name, fields) {
 
 function readFields(body, fields) {
   const sections = new Map();
+  const hasActual = fields.some(field => field.id === 'actual');
   let current;
   let fence;
+  let combined = false;
+  let canInfer = true;
+  let actualExcerpt;
   for (const raw of (body ?? '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || /^>|^[-*]\s*\[[ xX]\]/.test(line)) continue;
@@ -98,29 +107,40 @@ function readFields(body, fields) {
         value = inline[2];
       } else if (heading) {
         current = fieldId(plain.replace(/[:：]$/, ''), fields);
-        continue;
+        combined = hasActual && COMBINED_RESULTS.test(inline?.[1] ?? plain);
+        canInfer = combined || !EXAMPLE_HEADING.test(plain);
+        value = combined ? (inline?.[2] ?? '') : '';
       }
     }
     value = value.replace(/^[*_]+|[*_]+$/g, '').trim();
-    if (current && value && !sections.has(current) && !PLACEHOLDER.test(value)) {
-      sections.set(current, value.slice(0, 160));
+    if (!value || PLACEHOLDER.test(value)) continue;
+    if (current && !sections.has(current)) sections.set(current, { excerpt: value.slice(0, 160) });
+    if (combined && !fence && !current) {
+      for (const sentence of value.split(/(?<=[.!?。！？])\s+|(?<=[。！？])/u)) {
+        const field = OBSERVED_PROSE.test(sentence) ? 'actual' : EXPECTED_PROSE.test(sentence) ? 'expected' : null;
+        if (field && !sections.has(field)) sections.set(field, { excerpt: sentence.slice(0, 160), inferred: true });
+      }
+    }
+    if (hasActual && canInfer && (!current || current === 'actual') && !actualExcerpt) {
+      if (LOG_ERROR.test(value) || (!fence && OBSERVED_PROSE.test(value))) actualExcerpt = value.slice(0, 160);
     }
   }
+  if (!sections.has('actual') && actualExcerpt) sections.set('actual', { excerpt: actualExcerpt, inferred: true });
   return sections;
 }
 
-function reportChecks(issue, replies, fields) {
+function reportChecks(issue, replies, fields, confirmed) {
   if (!fields) return [];
   const original = readFields(issue.body, fields);
   const additions = new Map();
   for (const comment of replies) {
-    for (const [id, excerpt] of readFields(comment.body, fields)) {
-      additions.set(id, { excerpt, commentId: comment.id, fromAuthor: true });
+    for (const [id, evidence] of readFields(comment.body, fields)) {
+      additions.set(id, { ...evidence, commentId: comment.id, fromAuthor: true });
     }
   }
   return fields.map(({ id, label, question, en }) => {
-    const evidence = original.has(id) ? { excerpt: original.get(id) } : additions.get(id);
-    return { id, label, question, en, ...evidence };
+    const evidence = original.get(id) ?? additions.get(id);
+    return { id, label, question, en, confirmed: !evidence && confirmed.has(id), ...evidence };
   });
 }
 
@@ -156,7 +176,7 @@ function nextAction(issue, related, gaps, definition) {
   return { key: 'review', title, detail };
 }
 
-export function buildTriage({ issue, labels, candidates, comments }) {
+export function buildTriage({ issue, labels, candidates, comments }, { confirmed = new Set() } = {}) {
   const current = (issue.labels ?? []).map(item => item.name);
   const [type, classification] = classify(issue, current);
   const definition = TYPES[type];
@@ -165,14 +185,15 @@ export function buildTriage({ issue, labels, candidates, comments }) {
     if (issue.user.id && comment.user.id) return issue.user.id === comment.user.id;
     return issue.user.login && issue.user.login === comment.user.login;
   });
-  const checks = reportChecks(issue, replies, FIELDS[type]);
-  const gaps = checks.filter(check => !check.excerpt);
+  const checks = reportChecks(issue, replies, FIELDS[type], confirmed);
+  const gaps = checks.filter(check => !check.excerpt && !check.confirmed);
+  const summary = checks.find(check => ['actual', 'problem'].includes(check.id) && check.excerpt);
   const suggestions = issue.state === 'closed' ? [] : labelSuggestions(definition, gaps, current, labels);
   const related = findRelated(issue, candidates);
   const action = nextAction(issue, related, gaps, definition);
   const chinese = /\p{Script=Han}/u.test(issue.title) || (issue.body ?? '').match(/\p{Script=Han}/gu)?.length >= 8;
   const language = chinese ? 'zh' : 'en';
-  return { kind: definition.name, classification, checks, gaps, suggestions, related, action, language, authorComments: replies.length };
+  return { kind: definition.name, classification, checks, gaps, summary, suggestions, related, action, language, authorComments: replies.length };
 }
 
 export function replyDraft(type, { questions = [], duplicate, language = 'zh' } = {}) {

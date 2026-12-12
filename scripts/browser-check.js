@@ -37,6 +37,14 @@ try {
   await panel.getByRole('checkbox', { name: '复现步骤' }).check();
   assert.match(await draft.inputValue(), /哪些操作/);
   assert.doesNotMatch(await draft.inputValue(), /运行环境/);
+  const steps = panel.locator('[data-field-id="steps"]');
+  await steps.getByRole('button', { name: '已有信息' }).click();
+  await steps.getByText('已确认有信息').waitFor();
+  assert.doesNotMatch(await draft.inputValue(), /哪些操作/);
+  await sample.selectOption('feature');
+  await sample.selectOption('missing');
+  await steps.getByRole('button', { name: '撤销确认' }).click();
+  await panel.getByRole('checkbox', { name: '复现步骤' }).check();
   await draft.fill('保留手写的补充说明');
   await panel.getByLabel('回复语言').selectOption('en');
   assert.equal(await draft.inputValue(), '保留手写的补充说明');
@@ -45,6 +53,11 @@ try {
 
   await sample.selectOption('feature');
   await panel.getByText('已识别 2/2').waitFor();
+  await sample.selectOption('different');
+  await panel.locator('.comparison summary').click();
+  await panel.getByText(/标题操作不同/).waitFor();
+  await panel.getByText('核实后可引用 #71').waitFor();
+  await panel.getByText('核对后补齐信息').waitFor();
   await sample.selectOption('followup');
   await panel.getByText('作者补充', { exact: true }).waitFor();
   await panel.getByRole('checkbox').check();
@@ -52,7 +65,7 @@ try {
   await panel.emulateMedia({ colorScheme: 'dark' });
   await panel.setViewportSize({ width: 320, height: 660 });
   assert.ok(await panel.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  console.log('通过 · 四个离线场景、语言切换、复制与手写保护');
+  console.log('通过 · 五个离线场景、字段确认、差异展示、语言切换、复制与手写保护');
 
   const repo = 'https://github.com/demo-labs/syncdesk';
   const calls = [];

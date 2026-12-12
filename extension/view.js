@@ -67,6 +67,13 @@ function renderIssue(context, issue, result) {
   if (labels.length) {
     card.append(element('div', 'row labels', ...labels.map(label => element('span', 'pill', label.name))));
   }
+  if (result.summary && result.summary.excerpt !== issue.title) {
+    const evidence = element('p', 'report-summary', element('strong', '', result.summary.label), result.summary.excerpt);
+    if (result.summary.fromAuthor && context.url && result.summary.commentId) {
+      evidence.append(link('查看作者补充', context.url + '#issuecomment-' + result.summary.commentId, 'source'));
+    }
+    card.append(evidence);
+  }
   const action = element('div', 'action ' + result.action.key, icon('target-arrow'),
     element('div', '', element('h2', '', result.action.title), element('p', '', result.action.detail)));
   card.append(action);
@@ -99,15 +106,19 @@ function renderRelated(context, data, result, draft) {
     const row = element('article', 'candidate', element('div', 'candidate-heading', name, statePill(candidate.state)));
     const evidence = candidate.sharedCodes.length
       ? element('span', 'clue', '共同错误码 ', element('code', '', candidate.sharedCodes.join('、')))
-      : element('span', 'clue', '共同词 · ' + candidate.matched.join('、'));
+      : element('span', 'clue', candidate.contextTerms.length
+        ? '正文线索 · ' + candidate.contextTerms.join('、')
+        : '共同词 · ' + candidate.matched.join('、'));
     const details = element('details', 'comparison');
     details.append(element('summary', '', evidence, element('span', 'expand', '对照', icon('chevron-down'))));
     const [current, other] = candidate.excerpts;
     const compare = element('div', 'quotes',
       element('p', '', element('b', '', '当前'), current),
       element('p', '', element('b', '', ref), other));
+    if (candidate.comparisonNote) compare.append(element('div', 'comparison-note', candidate.comparisonNote));
     if (draft) {
-      const use = button('已核实重复，引用 ' + ref, 'quiet use', () => draft.useDuplicate(candidate.number));
+      const wording = candidate.strong ? '已核实重复，引用 ' : '核实后可引用 ';
+      const use = button(wording + ref, 'quiet use', () => draft.useDuplicate(candidate.number));
       use.append(icon('arrow-right'));
       compare.append(use);
     }
@@ -118,7 +129,7 @@ function renderRelated(context, data, result, draft) {
   return card;
 }
 
-function renderChecks(context, result, selected, draft) {
+function renderChecks(context, result, selected, draft, onConfirm) {
   const title = heading('list-check', '报告检查');
   if (result.checks.length) {
     const done = result.checks.length - result.gaps.length;
@@ -129,7 +140,8 @@ function renderChecks(context, result, selected, draft) {
     card.append(element('p', 'hint', `近期有 ${result.authorComments} 条作者回复，追问前请核对非模板内容。`));
   }
   for (const check of result.checks) {
-    const row = element(!check.excerpt && draft ? 'label' : 'div', 'field');
+    const row = element('div', 'field');
+    row.dataset.fieldId = check.id;
     if (check.excerpt) {
       const name = element('span', 'field-name ok', icon('circle-check'), check.label);
       const excerpt = element('div', 'excerpt', check.excerpt);
@@ -138,8 +150,13 @@ function renderChecks(context, result, selected, draft) {
           ? link('作者补充', context.url + '#issuecomment-' + check.commentId, 'source')
           : element('span', 'source', '作者补充');
         excerpt.prepend(source);
+      } else if (check.inferred) {
+        excerpt.prepend(element('span', 'source', '正文线索'));
       }
       row.append(name, excerpt);
+    } else if (check.confirmed) {
+      row.append(element('span', 'field-name ok', icon('circle-check'), check.label), element('span', 'excerpt', '已确认有信息'));
+      if (draft) row.append(button('撤销确认', 'quiet confirm-field', () => onConfirm(check.id, false)));
     } else if (draft) {
       const control = element('input');
       control.type = 'checkbox';
@@ -152,7 +169,8 @@ function renderChecks(context, result, selected, draft) {
         hint.textContent = control.checked ? '已选追问' : '勾选追问';
         draft.onFieldChange();
       });
-      row.append(element('span', 'field-name', control, check.label), hint);
+      row.append(element('label', 'field-name', control, check.label), hint,
+        button('已有信息', 'quiet confirm-field', () => onConfirm(check.id, true)));
     } else {
       row.append(element('span', 'field-name', icon('alert-circle'), check.label), element('span', 'missing', '未识别'));
     }
@@ -165,7 +183,7 @@ function renderChecks(context, result, selected, draft) {
   return card;
 }
 
-function renderDraft(result, selected, key, saved) {
+function renderDraft(result, selected, confirmed, key, saved) {
   const template = element('select');
   template.id = 'reply-type';
   template.setAttribute('aria-label', '回复模板');
@@ -202,10 +220,10 @@ function renderDraft(result, selected, key, saved) {
   function remember() {
     copy.disabled = !textarea.value.trim();
     drafts.delete(key);
-    if (!edited && !selected.size && template.value === 'review' && language.value === result.language) return;
+    if (!edited && !selected.size && !confirmed.size && template.value === 'review' && language.value === result.language) return;
     drafts.set(key, {
       text: textarea.value, edited, template: template.value,
-      language: language.value, fields: [...selected],
+      language: language.value, fields: [...selected], confirmed: [...confirmed],
     });
     if (drafts.size > 20) drafts.delete(drafts.keys().next().value);
   }
@@ -244,6 +262,7 @@ function renderDraft(result, selected, key, saved) {
     template, textarea, element('div', 'row reply-actions', status, replace, copy));
   return {
     card,
+    remember,
     onFieldChange() {
       updateSelection();
       refresh();
@@ -257,11 +276,12 @@ function renderDraft(result, selected, key, saved) {
   };
 }
 
-export function render(context, data) {
-  const result = buildTriage(data);
+export function render(context, data, focusedField) {
   const saved = drafts.get(context.key);
-  const selected = new Set(result.gaps.filter(check => saved?.fields.includes(check.id)).map(check => check.id));
-  const draft = result.action.key === 'closed' ? null : renderDraft(result, selected, context.key, saved);
+  const confirmed = new Set(saved?.confirmed);
+  const result = buildTriage(data, { confirmed });
+  const selected = new Set(result.gaps.filter(check => saved?.fields?.includes(check.id)).map(check => check.id));
+  const draft = result.action.key === 'closed' ? null : renderDraft(result, selected, confirmed, context.key, saved);
   const cards = [renderIssue(context, data.issue, result)];
   if (data.warnings.length) {
     const warnings = element('section', 'card warning', ...data.warnings.map(message => element('p', '', message)));
@@ -269,11 +289,23 @@ export function render(context, data) {
     cards.push(warnings);
   }
   const related = renderRelated(context, data, result, draft);
-  const checks = renderChecks(context, result, selected, draft);
+  const checks = renderChecks(context, result, selected, draft, (id, value) => {
+    if (value) {
+      confirmed.add(id);
+      selected.delete(id);
+    } else {
+      confirmed.delete(id);
+    }
+    draft.remember();
+    render(context, data, id);
+  });
   if (result.action.key === 'compare') cards.push(related, checks);
   else cards.push(checks, related);
   if (draft) cards.push(draft.card);
+  const previousScroll = focusedField ? window.scrollY : 0;
   workspace.replaceChildren(...cards);
   workspace.setAttribute('aria-busy', 'false');
-  window.scrollTo(0, 0);
+  const focus = focusedField && workspace.querySelector('[data-field-id="' + focusedField + '"] .confirm-field');
+  focus?.focus?.({ preventScroll: true });
+  window.scrollTo(0, previousScroll);
 }

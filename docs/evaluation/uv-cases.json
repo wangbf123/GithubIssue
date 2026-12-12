@@ -1,0 +1,23 @@
+{
+  "repository": "astral-sh/uv",
+  "source": "https://github.com/Yash06B/triage-agent/blob/cdbf30658622a71c49dae6e2983214b5f328ad3a/eval/datasets/uv.jsonl",
+  "baseline": "6b3745e8b9bd01616b09fe4570ce0b28b93c47d8",
+  "cases": [
+    { "issue": 14608, "duplicateOf": 12015 },
+    { "issue": 14635, "duplicateOf": 1910 },
+    { "issue": 14648, "duplicateOf": 3783 },
+    { "issue": 14754, "duplicateOf": 10380 },
+    { "issue": 14794, "duplicateOf": 14672 },
+    { "issue": 15003, "duplicateOf": 8253 },
+    { "issue": 15042, "duplicateOf": 5903 },
+    { "issue": 15330, "duplicateOf": 14746 },
+    { "issue": 14385, "duplicateOf": null },
+    { "issue": 14451, "duplicateOf": null },
+    { "issue": 14535, "duplicateOf": null },
+    { "issue": 14680, "duplicateOf": null },
+    { "issue": 14684, "duplicateOf": null },
+    { "issue": 14803, "duplicateOf": null },
+    { "issue": 14843, "duplicateOf": null },
+    { "issue": 14845, "duplicateOf": null }
+  ]
+}
