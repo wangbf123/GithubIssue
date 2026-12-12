@@ -21,6 +21,12 @@ const FIELDS = {
 
 const INFO_LABEL = /(?:^|[\s:/_-])(?:needs[\s_-]*(?:more[\s_-]*)?info|info[\s_-]*required|more[\s_-]*info[\s_-]*needed|waiting[\s_-]*for[\s_-]*feedback|needs[\s_-]*repro|待补充|待反馈)(?:$|[\s:/_-])/i;
 const PLACEHOLDER = /^(?:_?no response_?|n\/?a|none|null|unknown|todo|tbd|[-–—]+|未提供|待补充|无|未知|不适用|请填写(?:此处)?)[.!。]?$/i;
+const ERROR_CODE = /\b(?:ERR(?:OR)?_[A-Z0-9_]{3,32}|[A-Z]{2,16}_(?:FAILED|TIMEOUT|LOCKED|DENIED|NOT_FOUND|UNAVAILABLE|INVALID|ERROR|MISMATCH)|E(?:ACCES|ADDRINUSE|AGAIN|CONNREFUSED|CONNRESET|EXIST|INVAL|IO|NOENT|NOSPC|PERM|PIPE|TIMEDOUT)|0x[\dA-Fa-f]{8})\b/g;
+
+function errorCodes(item) {
+  const content = `${item.title}\n${item.body ?? ''}`;
+  return [...new Set(content.match(ERROR_CODE) ?? [])];
+}
 
 function readFields(body, fields) {
   const sections = new Map();
@@ -73,21 +79,30 @@ export function buildTriage(data) {
 
   const terms = searchTerms(issue.title).slice(0, 5);
   const minimumOverlap = Math.min(terms.length, 2);
+  const reportedCodes = errorCodes(issue);
   const seen = new Set([issue.number]);
   const related = candidates.flatMap(candidate => {
     if (candidate.pull_request || seen.has(candidate.number)) return [];
     const titleTerms = searchTerms(candidate.title);
     const matched = terms.filter(term => titleTerms.includes(term));
-    if (!matched.length || matched.length < minimumOverlap) return [];
+    const candidateCodes = errorCodes(candidate);
+    const sharedCodes = reportedCodes.filter(code => candidateCodes.includes(code)).slice(0, 3);
+    if (!sharedCodes.length && (!matched.length || matched.length < minimumOverlap)) return [];
     seen.add(candidate.number);
-    return [{ number: candidate.number, title: candidate.title, state: candidate.state, matched }];
-  }).slice(0, 3);
+    return [{ number: candidate.number, title: candidate.title, state: candidate.state, matched, sharedCodes }];
+  }).sort((a, b) => b.sharedCodes.length - a.sharedCodes.length || b.matched.length - a.matched.length).slice(0, 3);
 
   const authorComments = comments.filter(comment => issue.user?.login && comment.user?.login === issue.user.login);
+  const review = {
+    bug: { title: '先按报告复现', detail: '在报告所述版本复现问题，再判断影响范围和优先级。' },
+    feature: { title: '评估需求是否在仓库范围内', detail: '核对使用场景和期望能力，评估是否适合纳入项目。' },
+    question: { title: '确认支持渠道', detail: '核对文档与项目约定，给出已有解答或合适的求助入口。' },
+    unknown: { title: '进入人工分诊', detail: '核对正文与讨论，判断需要复现、评估需求或转到支持渠道。' },
+  }[type];
   const action = issue.state === 'closed' ? { title: '核对结案记录', detail: '此 Issue 已关闭，可先核对关闭原因和后续讨论。', key: 'closed' }
     : related.length ? { title: '先核对相似 Issue', detail: '比对触发条件、版本和实际结果。确认描述的是同一问题后，再引用原帖。', key: 'compare' }
       : gaps.length ? { title: '核对后补齐信息', detail: authorComments.length ? '作者有后续留言，先核对是否已补充，再决定是否追问。' : '从原帖和讨论核对未识别项，再选择需要追问的字段。', key: 'more-info' }
-        : { title: '进入人工分诊', detail: '核对正文与讨论，判断是否需要复现、评估范围或转到支持渠道。', key: 'review' };
+        : { ...review, key: 'review' };
 
   return { kind: definition.name, classification, checks, gaps, suggestions, related, action, authorComments: authorComments.length };
 }

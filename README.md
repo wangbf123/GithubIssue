@@ -1,6 +1,6 @@
 # Issue 分诊台
 
-一个面向仓库维护者的 GitHub Issue 浏览器扩展。打开已提交的 Issue，侧栏给出建议下一步、同仓库相似 Issue、报告信息检查、仓库标签建议和可编辑的回复草稿。
+一个面向仓库维护者的 GitHub Issue 浏览器扩展。打开已提交的 Issue，侧栏给出建议下一步、同仓库相似 Issue、报告信息检查、仓库标签建议和可编辑的回复草稿。查阅候选原帖再返回，仍能在同一侧栏接着编辑。
 
 ## 安装与验收
 
@@ -12,10 +12,10 @@
 
 | 场景 | 验收操作 | 应看到的结果 |
 | --- | --- | --- |
-| 疑似重复 | 查看相似 Issue，在回复模板中选择「已核实重复 · #37」，点「生成草稿」 | 候选显示状态和共同关键词，草稿引用 `#37`，可继续编辑并复制 |
+| 疑似重复 | 查看相似 Issue，在回复模板中选择「已核实重复 · #37」，点「生成草稿」 | 优先显示共享 `SYNC_LOCKED` 错误码的候选，草稿引用 `#37`，可继续编辑并复制 |
 | 信息不足 | 勾选「复现步骤」，点「生成草稿」 | 草稿只包含选中的追问，展示仓库已有的 `bug` 和 `needs-info` 标签建议 |
 | 功能请求 | 查看「报告检查」 | 已识别使用场景和期望能力，建议人工评估范围并考虑 `enhancement` 标签 |
-| 真实 Issue | 打开 [VS Code #252510](https://github.com/microsoft/vscode/issues/252510)，切换到「当前 Issue」，再打开 [VS Code #250000](https://github.com/microsoft/vscode/issues/250000) | 侧栏随当前标签页加载，候选可打开原帖，也可进入 GitHub 原生搜索 |
+| 真实 Issue | 在 [VS Code #250000](https://github.com/microsoft/vscode/issues/250000) 的侧栏编辑草稿，打开候选后返回 | 侧栏随当前标签页加载，返回原 Issue 时草稿恢复，也可进入 GitHub 原生搜索 |
 
 非 Issue 页会显示打开指引。搜索或标签接口失败时，已读取的 Issue 仍可分诊。匿名额度不足时可使用离线示例，或在访问设置填写当前会话用的 GitHub 令牌。私有仓库可使用为目标仓库授权 **Issues: read** 的细粒度令牌。浏览器关闭或扩展重载时会话令牌会清除。
 
@@ -23,16 +23,17 @@
 
 维护者打开一条新 Issue 后，首先要决定下一步。侧栏在相似结果旁展示可核对的标题词，在报告字段旁展示正文摘录，让维护者能回到原文验证两类判断。建议的标签取自当前仓库，评论草稿由维护者选择、生成和确认。标签、评论和关闭状态最终在 GitHub 原页面操作。
 
-- GitHub 原生查重预览出现在提交表单中。这个扩展的工作场景是维护者查看已提交的 Issue。相似检索直接采用 GitHub 搜索的排序和仓库范围，保留 GitHub 搜索链接。[GitHub 原生查重公告](https://blog.github.com/changelog/2026-06-18-duplicate-detection-and-issue-fields-mcp-support-for-github-issues/) · [GitHub REST Search](https://docs.github.com/en/rest/search/search#search-issues-and-pull-requests)
-- VS Code 分诊扩展验证了维护者需要在浏览器内处理标签和回复。上游仓库已归档且采用 Manifest V2。本项目沿用 Chromium 的原生入口和 GitHub 原页面的写操作，以 Manifest V3 侧栏承载分诊证据。[微软 VS Code 分诊扩展](https://github.com/microsoft/vscode-github-triage-extension) · [Chromium Side Panel API](https://developer.chrome.com/docs/extensions/reference/api/sidePanel)
-- 报告检查沿用开源维护指南中的复现、预期结果、实际结果和环境等检查项。用户勾选具体缺项才会生成相应追问。GitHub Next 的工作流讨论了同样的分诊检查项，适用于在仓库内自动触发分诊的团队。[Python 开发者分诊指南](https://devguide.python.org/triage/triaging/) · [GitHub Next Issue Triage](https://github.com/githubnext/agentics/blob/main/workflows/issue-triage.md)
+- **微软 VS Code 分诊扩展**将常用分诊操作放在 Issue 浏览器标签旁。本项目采用同样的入口思路，通过 Manifest V3 侧栏保留工作上下文，草稿按 Issue 暂存。上游仓库已归档，采用 Manifest V2。[微软 VS Code 分诊扩展](https://github.com/microsoft/vscode-github-triage-extension) · [Chromium Side Panel API](https://developer.chrome.com/docs/extensions/reference/api/sidePanel)
+- **GitHub Desktop 分诊流程**要求用具体证据解释相似和重复。本项目直接复用 GitHub 的仓库内搜索，从返回结果中展示共同错误码和标题词。维护者核实后可生成引用原帖的草稿。[GitHub Desktop 分诊流程](https://github.com/desktop/desktop/blob/development/.github/workflows/issue-triage.md) · [GitHub REST Search](https://docs.github.com/en/rest/search/search#search-issues-and-pull-requests)
+- **GitHub CLI 与 GitHub Next 的分诊实践**强调可复现性、清晰的功能价值和具体的补充请求。本项目把这些判断转为报告检查和下一步建议，由维护者勾选要追问的字段。[GitHub CLI 分诊指南](https://github.com/cli/cli/blob/trunk/docs/triage.md) · [GitHub Next Issue Triage](https://github.com/githubnext/agentics/blob/main/workflows/issue-triage.md)
+- **GitHub 原生查重预览**覆盖提交表单，本项目覆盖已提交 Issue 的复核和处理建议。[GitHub 原生查重公告](https://blog.github.com/changelog/2026-06-18-duplicate-detection-and-issue-fields-mcp-support-for-github-issues/)
 
 ## 实现范围
 
 - 只读使用 GitHub REST API。侧栏读取 `github.com` 当前标签的 URL，请求只发往 `api.github.com`。标题词用于在 GitHub 内检索。没有自建后端或模型调用，令牌只使用 `chrome.storage.session`。
-- 候选来自标题搜索的前 25 条，显示最多 3 条同仓库 Issue。标题有至少两个检索词时，候选也需命中至少两个。标题近似只提供复核入口，重命名、同义词、正文中的共同报错仍可能需要手动搜索。
+- 候选来自 GitHub 标题搜索的前 25 条，显示最多 3 条同仓库 Issue。候选有共同错误码时优先展示，否则按共同标题词排序。查重依赖 GitHub 搜索的召回，换词重报或只在正文中出现的相关报告仍可能需要手动搜索。
 - 当前版本识别常见中英文 Markdown 标题或内联字段，正文没有明显结构时可能漏检。读取至多最近一页评论（1–20 条）和首批 100 个仓库标签。标签命名采用常见约定，特殊命名需要维护者自己确认。
-- 处理建议覆盖 GitHub.com Issue。草稿当前为简体中文，复制前可编辑。
+- 处理建议覆盖 GitHub.com Issue。草稿当前为简体中文，复制前可编辑。同一侧栏打开期间可保留最近 20 条草稿，关闭侧栏后清除。
 
 ## 开发与测试
 

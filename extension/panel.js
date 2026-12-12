@@ -5,6 +5,7 @@ import { buildTriage, replyDraft } from './triage.js';
 const byId = id => document.getElementById(id);
 const workspace = byId('workspace');
 const extension = Boolean(globalThis.chrome?.tabs && globalThis.chrome?.storage?.session);
+const drafts = new Map();
 let demo = !extension;
 let currentKey;
 let request;
@@ -61,7 +62,7 @@ function renderRelated(context, data, related) {
   const message = data.searchState === 'failed' ? 'GitHub 搜索暂不可用，可打开 GitHub 手动检索。'
     : data.searchState === 'no-keywords' ? '标题缺少可检索词，可打开 GitHub 手动补充关键词。'
       : data.searchState === 'incomplete' ? 'GitHub 返回了部分结果，建议再手动核对。'
-        : related.length ? '按 GitHub 搜索顺序显示，标出标题中的共同关键词。'
+        : related.length ? '优先展示共同错误码和标题词更多的候选。'
           : '本次检索未找到标题匹配项。可在 GitHub 补查错误码或复现条件。';
   card.append(element('p', 'card-description', message));
   if (related.length) {
@@ -69,7 +70,10 @@ function renderRelated(context, data, related) {
       const title = `#${candidate.number} ${candidate.title}`;
       const candidateUrl = `https://github.com/${context.owner}/${context.repo}/issues/${candidate.number}`;
       const heading = demo ? element('span', 'candidate-title', title) : link(title, candidateUrl, 'candidate-title');
-      return element('li', 'candidate', element('div', 'candidate-heading', heading, statePill(candidate.state)), element('p', 'snippet', `共同关键词 · ${candidate.matched.join('、')}`));
+      const card = element('li', 'candidate', element('div', 'candidate-heading', heading, statePill(candidate.state)));
+      if (candidate.sharedCodes.length) card.append(element('p', 'snippet', '共同错误码 · ', element('code', '', candidate.sharedCodes.join('、'))));
+      if (candidate.matched.length) card.append(element('p', 'snippet', `共同关键词 · ${candidate.matched.join('、')}`));
+      return card;
     });
     card.append(element('ul', 'items', ...items));
   }
@@ -85,6 +89,7 @@ function renderChecks(result, selected, onChange) {
     if (!check.excerpt && result.action.key !== 'closed') {
       const control = element('input');
       control.type = 'checkbox';
+      control.checked = selected.has(check.id);
       control.addEventListener('change', () => {
         if (control.checked) selected.set(check.id, check.question);
         else selected.delete(check.id);
@@ -103,7 +108,7 @@ function renderChecks(result, selected, onChange) {
   return card;
 }
 
-function renderDraft(result, selected) {
+function renderDraft(result, selected, key, saved) {
   const select = element('select');
   select.id = 'reply-type';
   const option = (value, label) => new Option(label, value);
@@ -115,11 +120,19 @@ function renderDraft(result, selected) {
   copyStatus.setAttribute('role', 'status');
   const textarea = element('textarea');
   textarea.setAttribute('aria-label', '可编辑的回复草稿');
-  textarea.value = replyDraft('review');
+  textarea.value = saved?.text ?? replyDraft('review');
+  function remember() {
+    drafts.delete(key);
+    drafts.set(key, { text: textarea.value, template: select.value, fields: [...selected.keys()] });
+    if (drafts.size > 20) drafts.delete(drafts.keys().next().value);
+  }
+  textarea.addEventListener('input', remember);
+  select.addEventListener('change', remember);
 
   const generate = button('生成草稿', 'quiet small', () => {
     const duplicate = result.related.find(item => String(item.number) === select.value);
     textarea.value = replyDraft(duplicate ? 'duplicate' : select.value, { questions: [...selected.values()], duplicate });
+    remember();
     copyStatus.textContent = '草稿已生成，可继续编辑。';
   });
   const copy = button('复制草稿', 'primary small', async () => {
@@ -138,19 +151,22 @@ function renderDraft(result, selected) {
     if (moreInfo.disabled && select.value === 'more-info') select.value = 'review';
   }
   updateSelection();
+  if ([...select.options].some(item => item.value === saved?.template && !item.disabled)) select.value = saved.template;
   const selectLabel = element('label', 'meta', '回复模板');
   selectLabel.htmlFor = select.id;
   const card = element('section', 'card', element('h2', '', '回复草稿'), element('p', 'card-description', '选择模板后生成，可编辑并复制到 GitHub。'),
     element('div', 'reply-form', element('div', 'row', selectLabel, select, generate), textarea, element('div', 'row', copy, copyStatus)));
-  return { card, updateSelection };
+  return { card, onFieldChange() { updateSelection(); remember(); } };
 }
 
 function render(context, data) {
   const result = buildTriage(data);
   const action = element('section', 'card action-card', element('p', 'kicker', '建议下一步'), element('h2', '', result.action.title), element('p', 'card-description', result.action.detail));
-  const selected = new Map();
-  const draft = result.action.key === 'closed' ? null : renderDraft(result, selected);
-  const cards = [renderIssue(context, data.issue), action, renderRelated(context, data, result.related), renderChecks(result, selected, () => draft?.updateSelection())];
+  const key = demo ? `demo:${data.issue.number}` : context.key;
+  const saved = drafts.get(key);
+  const selected = new Map(result.gaps.filter(check => saved?.fields.includes(check.id)).map(check => [check.id, check.question]));
+  const draft = result.action.key === 'closed' ? null : renderDraft(result, selected, key, saved);
+  const cards = [renderIssue(context, data.issue), action, renderRelated(context, data, result.related), renderChecks(result, selected, () => draft?.onFieldChange())];
   if (draft) cards.push(draft.card);
   if (data.warnings.length) {
     const warnings = element('section', 'card warning', ...data.warnings.map(message => element('p', '', message)));

@@ -18,11 +18,21 @@ test('搜索使用 GitHub 过滤条件并从标题清理无关词和语法', () 
   assert.equal(issueQuery(context, ['sync', 'is:pr', '']), 'repo:demo-labs/syncdesk is:issue in:title "sync" OR "ispr"');
 });
 
-test('候选保留 GitHub 顺序，排除当前 Issue、PR 和重复结果', () => {
+test('候选排除当前 Issue、PR、重复结果与弱匹配', () => {
   const { data } = demoIssue('duplicate');
   data.candidates = [data.issue, { ...data.candidates[0], number: 61, pull_request: {} }, { number: 62, title: '导入记录崩溃', state: 'open' }, data.candidates[0], ...data.candidates];
   assert.deepEqual(buildTriage(data).related.map(item => item.number), [37, 19]);
   assert.match(replyDraft('duplicate', { duplicate: buildTriage(data).related[0] }), /#37/);
+});
+
+test('共同错误码优先于标题重合，返回可复核的匹配依据', () => {
+  const { data } = demoIssue('duplicate');
+  data.candidates = [data.candidates[1], { number: 64, title: '后台服务退出', body: '返回 SYNC_LOCKED。', state: 'closed' }, data.candidates[0]];
+  const { related } = buildTriage(data);
+  assert.deepEqual(related.map(item => item.number), [37, 64, 19]);
+  assert.deepEqual(related[1].sharedCodes, ['SYNC_LOCKED']);
+  assert.deepEqual(related[1].matched, []);
+  assert.deepEqual(related[2].sharedCodes, []);
 });
 
 test('空模板、HTML 注释与伪造的代码块标题不会当作有效报告字段', () => {
@@ -40,6 +50,7 @@ test('空模板、HTML 注释与伪造的代码块标题不会当作有效报告
 test('分类冲突时不猜测类型，已关闭 Issue 不建议添加标签', () => {
   const { data } = demoIssue('feature');
   assert.equal(buildTriage(data).gaps.length, 0);
+  assert.match(buildTriage(data).action.title, /范围/);
   assert.deepEqual(buildTriage(data).suggestions, ['enhancement']);
   const issue = { ...data.issue, state: 'closed', labels: [{ name: 'type: bug' }, { name: 'enhancement' }] };
   const triage = buildTriage({ ...data, issue });
