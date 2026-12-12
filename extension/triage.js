@@ -1,114 +1,193 @@
-import { searchTerms } from './github.js';
+import { findRelated } from './related.js';
 
 const TYPES = {
-  bug: { name: '缺陷报告', label: /(?:^|[\s:/_-])(?:bug|defect|regression|缺陷|错误)(?:$|[\s:/_-])/i, title: /\b(?:crash\w*|fail\w*|regression|broken|bug|hangs?|freezes?)\b|崩溃|报错|闪退|异常|回归|卡死|失败/i },
-  feature: { name: '功能请求', label: /(?:^|[\s:/_-])(?:enhancement|feature|功能|改进)(?:$|[\s:/_-])/i, title: /\b(?:feature request|enhancement|support for|add support|please add|would like)\b|功能请求|建议支持|希望增加|希望支持/i },
-  question: { name: '使用咨询', label: /(?:^|[\s:/_-])(?:question|support|咨询|问答)(?:$|[\s:/_-])/i, title: /\b(?:how (?:do|can|to)|is it possible)\b|怎么|如何|能否/i },
+  bug: {
+    name: '缺陷报告',
+    label: /^(?:(?:type|kind|t)[\s:/_-]+)?(?:bug|defect|regression|缺陷|错误)$/i,
+    title: /\b(?:crash\w*|fail\w*|regression|broken|bug|hangs?|freezes?)\b|崩溃|报错|闪退|异常|回归|卡死|失败/i,
+    review: ['先按报告复现', '核对触发条件和受影响版本，再判断影响范围和优先级。'],
+  },
+  feature: {
+    name: '功能请求',
+    label: /^(?:(?:type|kind|t)[\s:/_-]+)?(?:enhancement|feature(?:[ -]request)?|功能|改进)$/i,
+    title: /\b(?:feature request|enhancement|support for|add support|please add|would like)\b|功能请求|建议支持|希望增加|希望支持/i,
+    review: ['评估需求是否在仓库范围内', '对照使用场景和期望能力，评估现有功能能否满足需求。'],
+  },
+  question: {
+    name: '使用咨询',
+    label: /^(?:(?:type|kind|t)[\s:/_-]+)?(?:question|support|咨询|问答)$/i,
+    title: /\b(?:how (?:do|can|to)|is it possible)\b|怎么|如何|能否/i,
+    review: ['确认支持渠道', '核对文档与项目约定，给出已有解答或合适的求助入口。'],
+  },
+  unknown: {
+    name: '待人工分类',
+    review: ['进入人工分诊', '核对正文与讨论，判断需要复现、评估需求或转到支持渠道。'],
+  },
 };
 
 const FIELDS = {
   bug: [
-    ['steps', '复现步骤', /reproduc|\brepro\b|^steps\b|复现|重现/i, '从什么状态开始，做哪些操作可以触发问题？'],
-    ['expected', '预期结果', /expect|预期|期望/i, '你预期看到什么结果？'],
-    ['actual', '实际结果', /actual|observed|current behavior|what happened|^behavio[u]?r|实际|现象/i, '实际发生了什么？如有报错，请贴出相关原文。'],
-    ['environment', '版本与环境', /environment|versions?|operating system|^os$|platform|版本|系统|环境/i, '你使用的项目版本和运行环境是什么？'],
+    { id: 'steps', label: '复现步骤', match: /reproduc|\brepro\b|^steps\b|复现|重现/i,
+      question: '从什么状态开始，做哪些操作可以触发问题？', en: 'What steps reproduce the problem, starting from a clean state?' },
+    { id: 'expected', label: '预期结果', match: /\bexpect(?:ed|ation)?\b|预期|期望/i,
+      question: '你预期看到什么结果？', en: 'What did you expect to happen?' },
+    { id: 'actual', label: '实际结果', match: /actual|observed|current behavio[u]?r|what happened|^behavio[u]?r|实际|现象/i,
+      question: '实际发生了什么？如有报错，请贴出相关原文。', en: 'What happened instead? Please include the exact error message, if any.' },
+    { id: 'environment', label: '版本与环境', match: /environment|\bversions?\b|operating system|^os$|platform|版本|系统|环境/i,
+      question: '你使用的项目版本和运行环境是什么？', en: 'Which project version and operating environment are you using?' },
   ],
   feature: [
-    ['problem', '使用场景', /problem|use case|motivation|context|why|场景|背景|动机|痛点/i, '能描述遇到的问题以及一个具体使用场景吗？'],
-    ['outcome', '期望能力', /solution|proposal|feature description|describe the feature|outcome|expected|期望|预期|方案|功能描述/i, '希望项目提供什么能力，怎样算满足需求？'],
+    { id: 'problem', label: '使用场景', match: /problem|use case|motivation|context|why|场景|背景|动机|痛点/i,
+      question: '能描述遇到的问题以及一个具体使用场景吗？', en: 'What problem would this solve in your workflow?' },
+    { id: 'outcome', label: '期望能力', match: /solution|proposal|feature description|describe the feature|outcome|\bexpected\b|期望|预期|方案|功能描述/i,
+      question: '希望项目提供什么能力，怎样算满足需求？', en: 'What would a successful outcome look like?' },
   ],
 };
 
-const INFO_LABEL = /(?:^|[\s:/_-])(?:needs[\s_-]*(?:more[\s_-]*)?info|info[\s_-]*required|more[\s_-]*info[\s_-]*needed|waiting[\s_-]*for[\s_-]*feedback|needs[\s_-]*repro|待补充|待反馈)(?:$|[\s:/_-])/i;
-const PLACEHOLDER = /^(?:_?no response_?|n\/?a|none|null|unknown|todo|tbd|[-–—]+|未提供|待补充|无|未知|不适用|请填写(?:此处)?)[.!。]?$/i;
-const ERROR_CODE = /\b(?:ERR(?:OR)?_[A-Z0-9_]{3,32}|[A-Z]{2,16}_(?:FAILED|TIMEOUT|LOCKED|DENIED|NOT_FOUND|UNAVAILABLE|INVALID|ERROR|MISMATCH)|E(?:ACCES|ADDRINUSE|AGAIN|CONNREFUSED|CONNRESET|EXIST|INVAL|IO|NOENT|NOSPC|PERM|PIPE|TIMEDOUT)|0x[\dA-Fa-f]{8})\b/g;
+const INFO_LABEL = /^(?:(?:status|s)[\s:/_-]+)?(?:needs[\s_-]*(?:more[\s_-]*)?info|info[\s_-]*required|more[\s_-]*info[\s_-]*needed|waiting[\s_-]*for[\s_-]*feedback|待补充|待反馈)$/i;
+const REPRO_LABEL = /^(?:status[\s:/_-]+)?needs[\s_-]*repro$/i;
+const PLACEHOLDER = /^(?:no response|n\/?a|none|null|unknown|todo|tbd|[-–—]+|未提供|待补充|无|未知|不适用|请填写(?:此处)?)[.!。]?$/i;
 
-function errorCodes(item) {
-  const content = `${item.title}\n${item.body ?? ''}`;
-  return [...new Set(content.match(ERROR_CODE) ?? [])];
+function classify(issue, labels) {
+  const nativeType = issue.type?.name ?? issue.type;
+  const definitions = Object.entries(TYPES).filter(([, definition]) => definition.label);
+  const typed = definitions.find(([, definition]) => definition.label.test(nativeType));
+  if (typed) return [typed[0], '依据 GitHub Issue 类型 · ' + nativeType];
+
+  const labeled = definitions.filter(([, definition]) => labels.some(name => definition.label.test(name)));
+  if (labeled.length === 1) return [labeled[0][0], '依据 Issue 已有标签'];
+  if (labeled.length > 1) return ['unknown', '已有标签指向不同类型，请核对原帖'];
+  const titles = definitions.filter(([, definition]) => definition.title.test(issue.title));
+  if (titles.length === 1) return [titles[0][0], '依据标题关键词，需结合正文确认'];
+  if (!titles.length && !nativeType) {
+    const report = readFields(issue.body, FIELDS.bug);
+    if (report.has('steps') && (report.has('actual') || report.has('expected'))) {
+      return ['bug', '依据正文中的复现步骤和结果字段'];
+    }
+  }
+  return ['unknown', '当前线索不足或存在冲突，请核对原帖'];
+}
+
+function fieldId(name, fields) {
+  const matches = fields.filter(field => field.match.test(name.trim()));
+  return matches.length === 1 ? matches[0].id : null;
 }
 
 function readFields(body, fields) {
   const sections = new Map();
-  let current = [];
-  let fenced = false;
-  for (const line of body.replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)) {
-    if (/^\s*(?:```|~~~)/.test(line)) {
-      fenced = !fenced;
+  let current;
+  let fence;
+  for (const raw of (body ?? '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || /^>|^[-*]\s*\[[ xX]\]/.test(line)) continue;
+    const marker = line.match(/^(?:```+|~~~+)/)?.[0];
+    if (marker) {
+      if (!fence) fence = marker;
+      else if (marker.startsWith(fence)) fence = null;
       continue;
     }
-    const heading = !fenced && (/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line)
-      ?? /^\s*\*\*(.+?)\*\*\s*[:：]?\s*$/.exec(line));
-    if (heading) {
-      current = fields.filter(([, , match]) => match.test(heading[1])).filter((field, _, matches) => {
-        return field[0] !== 'actual' || !matches.some(([id]) => id === 'expected');
-      }).map(([id]) => id);
-      if (/expected.+actual|actual.+expected|预期.+实际|实际.+预期/i.test(heading[1])) current = [];
-      continue;
+
+    let value = line;
+    if (!fence) {
+      const heading = /^#{1,6}\s+/.test(line) || /^\*\*[^*]+\*\*[:：]?$/.test(line);
+      const plain = line.replace(/^#{1,6}\s+|^[-*]\s+/, '').replace(/\*\*/g, '').trim();
+      const inline = /^([^：:]{2,65})[:：]\s*(.*)$/.exec(plain);
+      const id = inline && fieldId(inline[1], fields);
+      if (id) {
+        current = id;
+        value = inline[2];
+      } else if (heading) {
+        current = fieldId(plain.replace(/[:：]$/, ''), fields);
+        continue;
+      }
     }
-    const inline = !fenced && /^\s*(?:[-*]\s*)?([^：:\n]{2,45})[:：]\s*(\S.*)$/.exec(line);
-    const inlineFields = inline ? fields.filter(([, , match]) => match.test(inline[1].replace(/\*/g, ''))) : [];
-    const ids = inlineFields.length === 1 ? [inlineFields[0][0]] : current;
-    const value = (inlineFields.length === 1 ? inline[2] : line).trim().replace(/^[*_]+|[*_]+$/g, '').trim();
-    if (value && !PLACEHOLDER.test(value) && !/^[-*]\s*\[[ xX]\]/.test(value)) {
-      for (const id of ids) if (!sections.has(id)) sections.set(id, value.slice(0, 160));
+    value = value.replace(/^[*_]+|[*_]+$/g, '').trim();
+    if (current && value && !sections.has(current) && !PLACEHOLDER.test(value)) {
+      sections.set(current, value.slice(0, 160));
     }
   }
   return sections;
 }
 
-export function buildTriage(data) {
-  const { issue, labels, candidates, comments } = data;
-  const currentLabels = new Set((issue.labels ?? []).map(item => item.name.toLowerCase()));
-  const evidenceTypes = Object.entries(TYPES).filter(([, value]) => [...currentLabels].some(label => value.label.test(label)));
-  const titleTypes = Object.entries(TYPES).filter(([, value]) => value.title.test(issue.title));
-  const inferred = evidenceTypes.length ? evidenceTypes : titleTypes;
-  const [type, definition] = inferred.length === 1 ? inferred[0] : ['unknown', { name: '待人工分类' }];
-  const classification = inferred.length !== 1 ? '当前线索不足或存在冲突，建议先读正文。'
-    : evidenceTypes.length ? '依据 Issue 已有标签。' : '依据标题关键词，需结合正文确认。';
-  const fields = FIELDS[type] ?? [];
-  const body = issue.body ?? '';
-  const excerpts = readFields(body, fields);
-  const checks = fields.map(([id, label, , question]) => ({ id, label, question, excerpt: excerpts.get(id) }));
-  const gaps = checks.filter(check => !check.excerpt);
-  const matchingLabels = [definition.label, gaps.length ? INFO_LABEL : null].filter(Boolean);
-  const suggestions = issue.state === 'closed' ? [] : matchingLabels.flatMap(pattern => {
-    const match = labels.find(label => pattern.test(label.name) && !currentLabels.has(label.name.toLowerCase()));
-    return match ? [match.name] : [];
-  }).filter((label, i, all) => all.indexOf(label) === i);
-
-  const terms = searchTerms(issue.title).slice(0, 5);
-  const minimumOverlap = Math.min(terms.length, 2);
-  const reportedCodes = errorCodes(issue);
-  const seen = new Set([issue.number]);
-  const related = candidates.flatMap(candidate => {
-    if (candidate.pull_request || seen.has(candidate.number)) return [];
-    const titleTerms = searchTerms(candidate.title);
-    const matched = terms.filter(term => titleTerms.includes(term));
-    const candidateCodes = errorCodes(candidate);
-    const sharedCodes = reportedCodes.filter(code => candidateCodes.includes(code)).slice(0, 3);
-    if (!sharedCodes.length && (!matched.length || matched.length < minimumOverlap)) return [];
-    seen.add(candidate.number);
-    return [{ number: candidate.number, title: candidate.title, state: candidate.state, matched, sharedCodes }];
-  }).sort((a, b) => b.sharedCodes.length - a.sharedCodes.length || b.matched.length - a.matched.length).slice(0, 3);
-
-  const authorComments = comments.filter(comment => issue.user?.login && comment.user?.login === issue.user.login);
-  const review = {
-    bug: { title: '先按报告复现', detail: '在报告所述版本复现问题，再判断影响范围和优先级。' },
-    feature: { title: '评估需求是否在仓库范围内', detail: '核对使用场景和期望能力，评估是否适合纳入项目。' },
-    question: { title: '确认支持渠道', detail: '核对文档与项目约定，给出已有解答或合适的求助入口。' },
-    unknown: { title: '进入人工分诊', detail: '核对正文与讨论，判断需要复现、评估需求或转到支持渠道。' },
-  }[type];
-  const action = issue.state === 'closed' ? { title: '核对结案记录', detail: '此 Issue 已关闭，可先核对关闭原因和后续讨论。', key: 'closed' }
-    : related.length ? { title: '先核对相似 Issue', detail: '比对触发条件、版本和实际结果。确认描述的是同一问题后，再引用原帖。', key: 'compare' }
-      : gaps.length ? { title: '核对后补齐信息', detail: authorComments.length ? '作者有后续留言，先核对是否已补充，再决定是否追问。' : '从原帖和讨论核对未识别项，再选择需要追问的字段。', key: 'more-info' }
-        : { ...review, key: 'review' };
-
-  return { kind: definition.name, classification, checks, gaps, suggestions, related, action, authorComments: authorComments.length };
+function reportChecks(issue, replies, fields) {
+  if (!fields) return [];
+  const original = readFields(issue.body, fields);
+  const additions = new Map();
+  for (const comment of replies) {
+    for (const [id, excerpt] of readFields(comment.body, fields)) {
+      additions.set(id, { excerpt, commentId: comment.id, fromAuthor: true });
+    }
+  }
+  return fields.map(({ id, label, question, en }) => {
+    const evidence = original.has(id) ? { excerpt: original.get(id) } : additions.get(id);
+    return { id, label, question, en, ...evidence };
+  });
 }
 
-export function replyDraft(type, { questions = [], duplicate } = {}) {
-  if (type === 'duplicate' && duplicate) return `感谢报告！我核对后发现这个问题与 #${duplicate.number} 描述的是同一问题。我们会在原帖集中跟进，欢迎把新的复现信息补充到那里。`;
-  if (type === 'more-info' && questions.length) return `感谢报告！为了继续排查，能补充以下信息吗？\n\n${questions.map(question => `- ${question}`).join('\n')}\n\n有了这些信息，我们就能更快地核对问题。`;
-  return '感谢报告！我们会先核对当前描述和相关讨论。有新的复现结果或版本信息，也欢迎补充到这里。';
+function labelSuggestions(definition, gaps, current, labels) {
+  function suggest(pattern) {
+    if (!pattern || current.some(name => pattern.test(name))) return;
+    return labels.find(label => pattern.test(label.name))?.name;
+  }
+  const suggestions = [suggest(definition.label)];
+  if (gaps.length && !current.some(name => INFO_LABEL.test(name) || REPRO_LABEL.test(name))) {
+    const needSteps = gaps.some(field => field.id === 'steps');
+    suggestions.push(suggest(INFO_LABEL) ?? (needSteps && suggest(REPRO_LABEL)));
+  }
+  return suggestions.filter(Boolean);
+}
+
+function nextAction(issue, related, gaps, definition) {
+  if (issue.state === 'closed') {
+    return { key: 'closed', title: '核对结案记录', detail: '此 Issue 已关闭，可先核对关闭原因和后续讨论。' };
+  }
+  const best = related[0];
+  if (best?.strong) {
+    const clue = best.sharedCodes.length ? '出现相同的 ' + best.sharedCodes[0] : '标题高度相似';
+    return { key: 'compare', title: '先核对相似 Issue', detail: '与 #' + best.number + ' ' + clue + '。请比对触发条件和实际结果。' };
+  }
+  if (gaps.length) {
+    return {
+      key: 'more-info', title: '核对后补齐信息',
+      detail: '尚未识别' + gaps.map(field => field.label).join('、') + '。勾选要追问的项目即可生成回复。',
+    };
+  }
+  const [title, detail] = definition.review;
+  return { key: 'review', title, detail };
+}
+
+export function buildTriage({ issue, labels, candidates, comments }) {
+  const current = (issue.labels ?? []).map(item => item.name);
+  const [type, classification] = classify(issue, current);
+  const definition = TYPES[type];
+  const replies = comments.filter(comment => {
+    if (comment.minimized || !issue.user || !comment.user) return false;
+    if (issue.user.id && comment.user.id) return issue.user.id === comment.user.id;
+    return issue.user.login && issue.user.login === comment.user.login;
+  });
+  const checks = reportChecks(issue, replies, FIELDS[type]);
+  const gaps = checks.filter(check => !check.excerpt);
+  const suggestions = issue.state === 'closed' ? [] : labelSuggestions(definition, gaps, current, labels);
+  const related = findRelated(issue, candidates);
+  const action = nextAction(issue, related, gaps, definition);
+  const chinese = /\p{Script=Han}/u.test(issue.title) || (issue.body ?? '').match(/\p{Script=Han}/gu)?.length >= 8;
+  const language = chinese ? 'zh' : 'en';
+  return { kind: definition.name, classification, checks, gaps, suggestions, related, action, language, authorComments: replies.length };
+}
+
+export function replyDraft(type, { questions = [], duplicate, language = 'zh' } = {}) {
+  const english = language === 'en';
+  if (type === 'duplicate' && duplicate) {
+    const ref = '#' + duplicate.number;
+    return english
+      ? 'Thanks for the report! This matches ' + ref + '. Please add any new details to that thread so we can track the issue in one place.'
+      : '感谢报告！这个问题与 ' + ref + ' 描述的情况一致。欢迎将新的复现信息补充到原帖，方便集中跟进。';
+  }
+  if (type === 'more-info' && questions.length) {
+    const intro = english ? 'Thanks for the report! Could you help clarify a few details?' : '感谢报告！为方便进一步核对，能补充以下信息吗？';
+    return intro + '\n\n' + questions.map(question => '- ' + question).join('\n');
+  }
+  return english
+    ? 'Thanks for sharing this. We’ll review the details and check related discussions.'
+    : '感谢反馈！我们会核对你提供的信息和相关讨论。';
 }

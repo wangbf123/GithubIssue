@@ -1,11 +1,13 @@
 {
   "name": "issue-triage-desk",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "check": "node --check extension/panel.js && node --check extension/background.js && node --test"
+    "check": "node --check extension/panel.js && node --check extension/view.js && node --check extension/background.js && node --test",
+    "test:browser": "node scripts/browser-check.js"
   },
+  "devDependencies": { "playwright": "1.58.2" },
   "engines": { "node": ">=22" }
 }

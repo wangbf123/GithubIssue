@@ -2,8 +2,14 @@
   "manifest_version": 3,
   "name": "Issue Triage Desk · GitHub Issue 分诊台",
   "description": "在 GitHub Issue 旁检查报告、比对相关 Issue，并起草维护者回复。",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/mark-16.png",
+    "32": "icons/mark-32.png",
+    "48": "icons/mark-48.png",
+    "128": "icons/mark-128.png"
+  },
   "permissions": ["sidePanel", "storage"],
   "host_permissions": ["https://github.com/*", "https://api.github.com/*"],
   "action": { "default_title": "打开 Issue 分诊台" },

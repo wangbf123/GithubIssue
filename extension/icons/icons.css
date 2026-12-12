@@ -1,0 +1,21 @@
+/* Tabler Icons 3.34.1, subset. See icons/LICENSE. */
+@font-face { font-family: Tabler; src: url("tabler.woff2") format("woff2"); }
+.icon { font: 18px/1 Tabler; display: inline-block; flex: none; vertical-align: middle; }
+.icon-stack-2::before { content: "\eef7"; }
+.icon-settings::before { content: "\eb20"; }
+.icon-refresh::before { content: "\eb13"; }
+.icon-message-circle::before { content: "\eaed"; }
+.icon-thumb-up::before { content: "\eb3c"; }
+.icon-external-link::before { content: "\ea99"; }
+.icon-copy::before { content: "\ea7a"; }
+.icon-arrow-right::before { content: "\ea1f"; }
+.icon-git-compare::before { content: "\eab4"; }
+.icon-list-check::before { content: "\eb6a"; }
+.icon-message-plus::before { content: "\ec9a"; }
+.icon-alert-circle::before { content: "\ea05"; }
+.icon-circle-check::before { content: "\ea67"; }
+.icon-tag::before { content: "\10096"; }
+.icon-lock::before { content: "\eae2"; }
+.icon-chevron-down::before { content: "\ea5f"; }
+.icon-brand-github::before { content: "\ec1c"; }
+.icon-target-arrow::before { content: "\f51a"; }
