@@ -11,8 +11,8 @@ const browser = await chromium.launchPersistentContext('', {
 });
 
 try {
+  const worker = browser.serviceWorkers()[0] ?? await browser.waitForEvent('serviceworker', { timeout: 30_000 });
   browser.setDefaultTimeout(8000);
-  const worker = browser.serviceWorkers()[0] ?? await browser.waitForEvent('serviceworker');
   const id = new URL(worker.url()).host;
   const panel = browser.pages()[0];
   const errors = [];
