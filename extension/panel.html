@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Issue 分诊台</title>
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="masthead">
+      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><div><h1>Issue 分诊台</h1><span class="brand-sub">GitHub Issue Triage</span></div></div>
+      <button class="icon-button" type="button" id="settings-toggle" aria-expanded="false" aria-controls="settings" title="访问设置" aria-label="访问设置">⚙</button>
+    </header>
+    <section class="settings" id="settings" hidden>
+      <h2>访问设置</h2>
+      <p>公开仓库可匿名读取。访问私有仓库时，可使用仅有 Issues 读取权限的 GitHub 令牌。令牌只在当前浏览器会话保留。</p>
+      <form id="token-form">
+        <label for="token-input">GitHub 会话令牌 <span id="token-status"></span></label>
+        <input type="password" id="token-input" autocomplete="off" spellcheck="false" placeholder="粘贴令牌">
+        <div class="row"><button type="submit" class="primary">保存</button><button type="button" class="quiet" id="clear-token">移除令牌</button></div>
+      </form>
+    </section>
+    <nav class="modebar" aria-label="工作模式">
+      <div class="mode-switch">
+        <button type="button" class="mode" id="live-mode" aria-pressed="true">当前 Issue</button>
+        <button type="button" class="mode" id="demo-mode" aria-pressed="false">离线示例</button>
+      </div>
+      <button type="button" class="quiet refresh" id="refresh" hidden><span aria-hidden="true">↻</span> 刷新</button>
+    </nav>
+    <div class="examples" id="examples" hidden>
+      <label for="example-select">演示场景</label>
+      <select id="example-select"><option value="duplicate">疑似重复</option><option value="missing">信息不足</option><option value="feature">功能请求</option></select>
+    </div>
+    <main id="workspace" aria-busy="false"></main>
+    <footer class="footer"><span class="status-dot" aria-hidden="true"></span> 只读建议 · 由维护者确认与提交</footer>
+  </div>
+</body>
+</html>
