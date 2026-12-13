@@ -163,8 +163,8 @@ function nextAction(issue, related, gaps, definition) {
   }
   const best = related[0];
   if (best?.strong) {
-    const clue = best.sharedCodes.length ? '出现相同的 ' + best.sharedCodes[0] : '标题高度相似';
-    return { key: 'compare', title: '先核对相似 Issue', detail: '与 #' + best.number + ' ' + clue + '。请比对触发条件和实际结果。' };
+    const clue = best.sharedCodes.length ? '两条报告均出现 ' + best.sharedCodes[0] : '标题高度相似';
+    return { key: 'compare', title: '先核对相似 Issue', detail: `#${best.number} 是相似候选，${clue}。请比对触发条件和实际结果。` };
   }
   if (gaps.length) {
     return {

@@ -8,6 +8,7 @@ let demo = !extension;
 let currentKey;
 let request;
 let generation = 0;
+let refreshPending = false;
 let panelWindow;
 let load;
 
@@ -18,30 +19,43 @@ function updateMode() {
   byId('refresh').hidden = demo || !currentKey;
 }
 
+function invalidateRequest() {
+  generation++;
+  currentKey = undefined;
+  request?.abort();
+  request = undefined;
+}
+
 function showDemo() {
   demo = true;
-  generation++;
-  request?.abort();
+  refreshPending = false;
+  invalidateRequest();
   updateMode();
   const { context, data } = demoIssue(byId('example-select').value);
   render(context, data);
 }
 
-async function syncTab(force = false) {
-  if (!extension || demo) return;
-  if (force) currentKey = undefined;
-  const sequence = ++generation;
-  let context;
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, windowId: panelWindow });
-    context = issueContext(tab?.url);
-  } catch {
-    context = null;
+async function syncTab({ context, force = false } = {}) {
+  if (!load || demo) return;
+  if (!force && context !== undefined && (context?.key ?? null) === currentKey) return;
+
+  // Invalidate before the asynchronous tab lookup. A response can settle while
+  // Chrome is still resolving the newly active tab.
+  refreshPending ||= force;
+  invalidateRequest();
+  const sequence = generation;
+  if (context === undefined) {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, windowId: panelWindow });
+      context = issueContext(tab?.url);
+    } catch {
+      context = null;
+    }
   }
   if (sequence !== generation || demo) return;
   const key = context?.key ?? null;
-  if (!force && key === currentKey) return;
-  request?.abort();
+  const refresh = refreshPending;
+  refreshPending = false;
   currentKey = key;
   updateMode();
   if (!context) {
@@ -53,16 +67,19 @@ async function syncTab(force = false) {
 
   const controller = new AbortController();
   request = controller;
+  const isCurrent = () => sequence === generation && request === controller && currentKey === key && !demo;
   showState('正在读取 Issue', `${context.owner}/${context.repo} #${context.number}`, { loading: true });
   try {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
-    const data = await load(context, { signal, force });
-    if (!controller.signal.aborted && !demo) render(context, data);
+    const data = await load(context, { signal, force: refresh });
+    if (isCurrent()) render(context, data);
   } catch (error) {
-    if (controller.signal.aborted || demo) return;
+    if (!isCurrent()) return;
     const message = error.name === 'TimeoutError' ? '读取超时，请检查网络后重试。'
       : error instanceof TypeError ? '暂时无法连接 GitHub API。' : error.message;
-    showState('无法读取当前 Issue', message, { action: '重试', onAction: () => syncTab(true) });
+    showState('无法读取当前 Issue', message, { action: '重试', onAction: () => syncTab({ force: true }) });
+  } finally {
+    if (isCurrent()) request = undefined;
   }
 }
 
@@ -70,21 +87,21 @@ byId('live-mode').addEventListener('click', () => {
   if (!demo) return;
   demo = false;
   updateMode();
-  void syncTab(true);
+  void syncTab({ force: true });
 });
 byId('demo-mode').addEventListener('click', () => { if (!demo) showDemo(); });
 byId('example-select').addEventListener('change', showDemo);
-byId('refresh').addEventListener('click', () => syncTab(true));
+byId('refresh').addEventListener('click', () => syncTab({ force: true }));
 
 function setSession(token) {
-  request?.abort();
   load = createIssueLoader({ token });
   clearDrafts();
   byId('token-status').textContent = token ? '· 已设置' : '· 匿名模式';
   byId('clear-token').disabled = !token;
-  if (!demo) {
-    byId('workspace').replaceChildren();
-    void syncTab(true);
+  if (demo) showDemo();
+  else {
+    showState('正在读取 Issue', '正在获取当前标签页。', { loading: true });
+    void syncTab();
   }
 }
 
@@ -109,14 +126,17 @@ if (extension) {
   });
 
   panelWindow = (await chrome.windows.getCurrent()).id;
-  setSession((await chrome.storage.session.get('githubToken')).githubToken);
   chrome.tabs.onActivated.addListener(info => { if (info.windowId === panelWindow) void syncTab(); });
   chrome.tabs.onUpdated.addListener((_, change, tab) => {
-    if ((change.url || change.status === 'complete') && tab.windowId === panelWindow && tab.active) void syncTab();
+    if ((change.url || change.status === 'loading' || change.status === 'complete') && tab.windowId === panelWindow && tab.active) {
+      void syncTab({ context: issueContext(change.url ?? tab.url) });
+    }
   });
   chrome.storage.session.onChanged.addListener(changes => {
     if (changes.githubToken) setSession(changes.githubToken.newValue);
   });
+  const { githubToken } = await chrome.storage.session.get('githubToken');
+  if (!load) setSession(githubToken);
 } else {
   byId('settings-toggle').hidden = true;
   byId('live-mode').hidden = true;

@@ -92,7 +92,7 @@ function renderRelated(context, data, result, draft) {
   }
   const card = element('section', 'card related', title);
   const messages = {
-    failed: '暂时无法完成查重，可在 GitHub 手动搜索。',
+    failed: '暂时无法检索相似 Issue，可在 GitHub 手动搜索。',
     'no-keywords': '缺少可检索的标题词和错误码，请手动查找。',
     incomplete: '检索结果不完整，建议再手动核对。',
   };
@@ -110,15 +110,16 @@ function renderRelated(context, data, result, draft) {
         ? '正文线索 · ' + candidate.contextTerms.join('、')
         : '共同词 · ' + candidate.matched.join('、'));
     const details = element('details', 'comparison');
-    details.append(element('summary', '', evidence, element('span', 'expand', '对照', icon('chevron-down'))));
+    details.dataset.candidate = candidate.number;
+    const wording = draft && !candidate.strong ? '查看证据并确认' : '对照';
+    details.append(element('summary', '', evidence, element('span', 'expand', wording, icon('chevron-down'))));
     const [current, other] = candidate.excerpts;
     const compare = element('div', 'quotes',
       element('p', '', element('b', '', '当前'), current),
       element('p', '', element('b', '', ref), other));
     if (candidate.comparisonNote) compare.append(element('div', 'comparison-note', candidate.comparisonNote));
     if (draft) {
-      const wording = candidate.strong ? '已核实重复，引用 ' : '核实后可引用 ';
-      const use = button(wording + ref, 'quiet use', () => draft.useDuplicate(candidate.number));
+      const use = button('确认重复并生成回复', 'quiet use', () => draft.useDuplicate(candidate.number));
       use.append(icon('arrow-right'));
       compare.append(use);
     }
@@ -183,14 +184,14 @@ function renderChecks(context, result, selected, draft, onConfirm) {
   return card;
 }
 
-function renderDraft(result, selected, confirmed, key, saved) {
+function renderDraft(result, selected, confirmed, key, saved, onCandidate) {
   const template = element('select');
   template.id = 'reply-type';
   template.setAttribute('aria-label', '回复模板');
   const moreInfo = new Option('请作者补充信息', 'more-info');
   template.append(new Option('确认收到', 'review'));
   if (result.gaps.length) template.append(moreInfo);
-  for (const item of result.related) template.append(new Option('已核实重复 · #' + item.number, String(item.number)));
+  for (const item of result.related) template.append(new Option('相似候选 · #' + item.number, String(item.number)));
 
   const language = element('select');
   language.setAttribute('aria-label', '回复语言');
@@ -201,6 +202,7 @@ function renderDraft(result, selected, confirmed, key, saved) {
   const status = element('span', 'hint');
   status.setAttribute('role', 'status');
   let edited = saved?.edited ?? false;
+  let activeTemplate;
   const replace = button('用模板替换', 'quiet', () => {
     edited = false;
     refresh();
@@ -229,7 +231,8 @@ function renderDraft(result, selected, confirmed, key, saved) {
   }
 
   function refresh() {
-    const duplicate = result.related.find(item => String(item.number) === template.value);
+    activeTemplate = template.value;
+    const duplicate = result.related.find(item => String(item.number) === activeTemplate);
     const questions = result.gaps.filter(check => selected.has(check.id))
       .map(check => language.value === 'en' ? check.en : check.question);
     const generated = replyDraft(duplicate ? 'duplicate' : template.value, { questions, duplicate, language: language.value });
@@ -256,7 +259,15 @@ function renderDraft(result, selected, confirmed, key, saved) {
     edited = true;
     refresh();
   });
-  template.addEventListener('change', refresh);
+  template.addEventListener('change', () => {
+    const candidate = result.related.find(item => String(item.number) === template.value);
+    if (!candidate) {
+      refresh();
+      return;
+    }
+    template.value = activeTemplate;
+    onCandidate(candidate.number);
+  });
   language.addEventListener('change', refresh);
   const card = element('section', 'card reply', heading('message-plus', '回复草稿', language),
     template, textarea, element('div', 'row reply-actions', status, replace, copy));
@@ -281,7 +292,11 @@ export function render(context, data, focusedField) {
   const confirmed = new Set(saved?.confirmed);
   const result = buildTriage(data, { confirmed });
   const selected = new Set(result.gaps.filter(check => saved?.fields?.includes(check.id)).map(check => check.id));
-  const draft = result.action.key === 'closed' ? null : renderDraft(result, selected, confirmed, context.key, saved);
+  const draft = result.action.key === 'closed' ? null : renderDraft(result, selected, confirmed, context.key, saved, number => {
+    const evidence = related.querySelector(`[data-candidate="${number}"]`);
+    evidence.open = true;
+    evidence.querySelector('summary').focus();
+  });
   const cards = [renderIssue(context, data.issue, result)];
   if (data.warnings.length) {
     const warnings = element('section', 'card warning', ...data.warnings.map(message => element('p', '', message)));

@@ -69,6 +69,7 @@ export async function loadIssue(context, { signal, token, fetchImpl = fetch, lab
   }
 
   const issue = await get(issuePath);
+  signal?.throwIfAborted();
   if (issue.pull_request) throw new Error('当前链接指向 Pull Request，请打开 Issue 详情页。');
   const queries = searchQueries(context, issue);
   const pages = commentPages(issue.comments);
@@ -78,6 +79,7 @@ export async function loadIssue(context, { signal, token, fetchImpl = fetch, lab
     try {
       return await get(path);
     } catch (error) {
+      signal?.throwIfAborted();
       if (error.name === 'AbortError') throw error;
       warnings.add(name + '读取失败。' + (error instanceof GitHubError ? error.message : '请稍后刷新。'));
       return null;
@@ -122,6 +124,7 @@ export function createIssueLoader({ token, fetchImpl = fetch } = {}) {
   }
 
   return async (context, { signal, force = false } = {}) => {
+    signal?.throwIfAborted();
     const repo = context.key.split('#')[0];
     const report = reports.get(context.key);
     const labels = repositories.get(repo);
@@ -130,7 +133,8 @@ export function createIssueLoader({ token, fetchImpl = fetch } = {}) {
     if (force) repositories.delete(repo);
     const cachedLabels = !force && labels?.expires > Date.now() ? labels.value : undefined;
     const data = await loadIssue(context, { signal, token, fetchImpl, labels: cachedLabels });
-    if (!signal?.aborted && !data.warnings.length && data.searchState !== 'incomplete') {
+    signal?.throwIfAborted();
+    if (!data.warnings.length && data.searchState !== 'incomplete') {
       remember(reports, context.key, data, 60_000);
       if (!cachedLabels) remember(repositories, repo, data.labels, 300_000);
     }

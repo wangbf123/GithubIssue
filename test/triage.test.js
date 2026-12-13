@@ -275,3 +275,28 @@ test('同一侧栏复用最近报告和仓库标签，刷新绕过缓存，失�
   await loader(context, { force: true });
   assert.equal(calls.length, 11);
 });
+
+test('忽略取消的旧响应不会触发次级请求或覆盖同一 Issue 的新缓存', async () => {
+  const late = Promise.withResolvers();
+  const paths = [];
+  const loader = createIssueLoader({ fetchImpl: async url => {
+    const { pathname } = new URL(url);
+    paths.push(pathname);
+    if (paths.length === 1) return late.promise;
+    if (pathname.endsWith('/labels')) return Response.json([{ name: 'bug' }]);
+    return Response.json({ number: 42, title: 'Bug report', comments: 0 });
+  } });
+
+  const controller = new AbortController();
+  const cancelled = assert.rejects(loader(context, { signal: controller.signal }), { name: 'AbortError' });
+  controller.abort();
+  const current = await loader(context, { force: true });
+  late.resolve(Response.json({ number: 42, title: 'Stale report', comments: 1 }));
+  await cancelled;
+  assert.equal(await loader(context), current);
+  assert.deepEqual(paths, [
+    '/repos/demo-labs/syncdesk/issues/42',
+    '/repos/demo-labs/syncdesk/issues/42',
+    '/repos/demo-labs/syncdesk/labels',
+  ]);
+});
